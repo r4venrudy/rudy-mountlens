@@ -288,9 +288,6 @@ def verify(path):
     return count,total
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('directory',type=Path);args=parser.parse_args()
-    files=sorted(p for p in args.directory.iterdir() if p.name.endswith(('.zip','.jar','.nupkg','.whl','.tar.gz','.tgz','.tar.xz')))
-    if not files:raise ValueError('no release archives were found')
-    for file in files:verify(file)
-    print('Verified release archives:',len(files))
+    from release_cli import archive_main
+    archive_main(globals())
 if __name__=='__main__':main()
