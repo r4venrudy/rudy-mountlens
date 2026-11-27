@@ -24,3 +24,7 @@ Byte limits apply per archive: `--max-member-bytes` caps a member and `--max-tot
 ```sh
 python .github/scripts/release_guard.py dist --json --max-archive-bytes 67108864 --max-total-bytes 268435456 --max-member-bytes 33554432 --max-entries 10000
 ```
+
+## Metadata and compression policies
+
+ZIP `--max-entries` is checked against the footer before standard ZIP directory-object allocation. The built-in ZIP parser ceiling still applies.

@@ -6,7 +6,8 @@ MAX_DIRECTORY_BYTES = 64 * 1024 * 1024
 MAX_DIRECTORY_ENTRIES = 100_000
 
 
-def open_zip(stream):
+def open_zip(stream, *, max_entries=None):
+    entry_limit=MAX_DIRECTORY_ENTRIES if max_entries is None else min(MAX_DIRECTORY_ENTRIES,max_entries)
     stream.seek(0, 2)
     size = stream.tell()
     # Use the same classic/ZIP64 interpretation as ZipFile.
@@ -18,7 +19,7 @@ def open_zip(stream):
     count = footer[zipfile._ECD_ENTRIES_TOTAL]
     if footer[zipfile._ECD_DISK_NUMBER] or footer[zipfile._ECD_DISK_START] or footer[zipfile._ECD_ENTRIES_THIS_DISK] != count:
         raise ValueError("ZIP disk or entry count is inconsistent")
-    if footer[zipfile._ECD_SIZE] > MAX_DIRECTORY_BYTES or count > MAX_DIRECTORY_ENTRIES:
+    if footer[zipfile._ECD_SIZE] > MAX_DIRECTORY_BYTES or count > entry_limit:
         raise ValueError("ZIP directory exceeds resource limits")
     archive = zipfile.ZipFile(stream)
     if len(archive.infolist()) != count:
