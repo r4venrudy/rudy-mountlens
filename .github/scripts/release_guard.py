@@ -9,12 +9,17 @@ MAX_ARCHIVE=512*1024*1024
 MAX_MEMBER=512*1024*1024
 MAX_TOTAL=2*1024*1024*1024
 MAX_ENTRIES=100_000
+MAX_PATH_METADATA=32*1024*1024
 
 def validate_paths(records):
     import posixpath,stat,unicodedata
     from pathlib import PurePosixPath
+    def portable_key(value):
+        # Canonical caseless matching needs normalization after folding too.
+        return unicodedata.normalize('NFC', unicodedata.normalize('NFD', value).casefold())
     paths={}
     spellings={}
+    metadata_work=0
     for name,directory,linked,special in records:
         if linked or special:raise ValueError('link or special file in portable release')
         if name in ('.','./') and directory:continue
@@ -34,12 +39,18 @@ def validate_paths(records):
         devices={'con','prn','aux','nul','conin$','conout$'}|{'com'+str(i) for i in range(1,10)}|{'lpt'+str(i) for i in range(1,10)}
         devices |= {prefix+digit for prefix in ('com','lpt') for digit in '\u00b9\u00b2\u00b3'}
         if any(p.endswith(('.', ' ')) or p.split('.')[0].casefold() in devices for p in parts):raise ValueError('nonportable Windows member name')
-        key=unicodedata.normalize('NFC',normalized).casefold()
+        key=portable_key(normalized)
         if key in paths:raise ValueError('duplicate or case/normalization-colliding release member')
         paths[key]=directory
         for i in range(1,len(parts)+1):
             spelling='/'.join(parts[:i])
-            canonical=unicodedata.normalize('NFC',spelling).casefold()
+            canonical=portable_key(spelling)
+            if canonical not in spellings:
+                # Charge both strings plus fixed per-prefix bookkeeping work.
+                # This bounds the prefix index, not exact allocator RSS.
+                metadata_work += len(canonical.encode('utf-8')) + len(spelling.encode('utf-8')) + 64
+                if metadata_work > MAX_PATH_METADATA:
+                    raise ValueError('release path metadata exceeds work budget')
             previous=spellings.setdefault(canonical,spelling)
             if previous!=spelling:raise ValueError('colliding release path prefix spellings')
     for key in paths:
@@ -47,50 +58,6 @@ def validate_paths(records):
         for i in range(1,len(parts)):
             parent='/'.join(parts[:i])
             if parent in paths and not paths[parent]:raise ValueError('file used as a release directory')
-
-
-def verify_xz_envelope(path, limit):
-    decoded = 0
-    streams = 0
-    with path.open("rb") as stream:
-        pending = stream.read(65536)
-        while pending:
-            if len(pending) < 6:
-                pending += stream.read(6 - len(pending))
-            if not pending.startswith(bytes.fromhex("fd377a585a00")):
-                raise ValueError("invalid XZ stream header")
-            streams += 1
-            if streams > 4096:
-                raise ValueError("XZ stream count exceeds resource limit")
-            decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=128 * 1024 * 1024)
-            while not decoder.eof:
-                if decoder.needs_input and not pending:
-                    pending = stream.read(65536)
-                    if not pending:
-                        raise EOFError("truncated XZ compression envelope")
-                try:
-                    decoded += len(decoder.decompress(pending, max_length=65536))
-                except lzma.LZMAError as error:
-                    raise ValueError("invalid XZ compression envelope") from error
-                pending = b""
-                if decoded > limit:
-                    raise ValueError("compressed TAR envelope exceeds resource limits")
-            pending = decoder.unused_data or stream.read(65536)
-            padding = 0
-            while pending:
-                remainder = pending.lstrip(bytes(1))
-                padding += len(pending) - len(remainder)
-                pending = remainder or stream.read(65536)
-                if remainder:
-                    break
-            if padding % 4:
-                raise ValueError("invalid XZ stream padding")
-            # The TAR reader uses LZMAFile, which can stop at inter-stream padding.
-            if padding and pending:
-                raise ValueError("XZ stream padding is allowed only after the final stream")
-    if streams == 0:
-        raise ValueError("empty XZ compression envelope")
-    return decoded
 
 
 def verify_compression_envelope(path):
